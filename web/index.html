@@ -17,7 +17,7 @@
        works fully offline. Loaded before style.css so the hand-written component
        styles win on any conflict. -->
   <link rel="stylesheet" href="tailwind.css?v=19" />
-  <link rel="stylesheet" href="style.css?v=38" />
+  <link rel="stylesheet" href="style.css?v=39" />
   <!-- go2rtc web component: <video-stream> handles MSE/WebRTC fallback -->
   <script type="module" src="/go2rtc/video-stream.js"></script>
 </head>
@@ -64,7 +64,8 @@
 
       <div id="rec-player" class="rec-player hidden">
         <div class="rec-video-box">
-          <video id="rec-video" playsinline></video>
+          <video id="rec-video" class="rv-active" playsinline muted></video>
+          <video id="rec-video2" playsinline muted></video>
           <div id="rec-spinner" class="rec-spinner hidden"></div>
         </div>
         <div class="rec-pbar">
@@ -151,6 +152,6 @@
     </section>
   </main>
 
-  <script src="app.js?v=40"></script>
+  <script src="app.js?v=41"></script>
 </body>
 </html>

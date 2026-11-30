@@ -174,13 +174,19 @@ select, input[type=date] {
 /* Fixed 16:9 box (the cameras are 3840x2160). Without it the element falls back
    to the browser's 300x150 default every time a new clip loads, and the whole
    page jumps when the real size arrives. */
-#rec-video { width: 100%; aspect-ratio: 16 / 9; height: auto; max-height: 44vh; display: block; background: #000; object-fit: contain; }
+.rec-video-box video { width: 100%; aspect-ratio: 16 / 9; height: auto; max-height: 44vh; display: block; background: #000; object-fit: contain; }
 /* Fullscreen: the box fills the screen and the video drops its 44vh cap
    (the mobile 38vh rule is overridden too, hence the id+pseudo specificity). */
 .rec-video-box:fullscreen { width: 100vw; height: 100vh; align-items: center; }
 .rec-video-box:-webkit-full-screen { width: 100vw; height: 100vh; align-items: center; }
-.rec-video-box:fullscreen #rec-video { width: 100%; height: 100%; max-height: none; }
-.rec-video-box:-webkit-full-screen #rec-video { width: 100%; height: 100%; max-height: none; }
+.rec-video-box:fullscreen .rec-video-box video { width: 100%; height: 100%; max-height: none; }
+.rec-video-box:-webkit-full-screen .rec-video-box video { width: 100%; height: 100%; max-height: none; }
+/* the second video sits on top, invisible, loading the next chunk */
+.rec-video-box video:not(.rv-active) { position: absolute; inset: 0; opacity: 0; pointer-events: none; }
+/* iPhone "fullscreen": the player fills the page, controls stay reachable */
+.rec-player.pfull { position: fixed; inset: 0; z-index: 1000; margin: 0; border: 0; border-radius: 0; display: flex; flex-direction: column; }
+.rec-player.pfull .rec-video-box { flex: 1; align-items: center; min-height: 0; }
+.rec-player.pfull .rec-video-box video { height: 100%; max-height: none; }
 .rec-spinner { position: absolute; inset: 0; margin: auto; width: 42px; height: 42px; border: 4px solid rgba(255,255,255,.2); border-top-color: var(--accent); border-radius: 50%; animation: spin 1s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .rec-pbar { display: flex; align-items: center; gap: .4rem; padding: .5rem .7rem; background: var(--panel); border-top: 1px solid var(--line); flex-wrap: wrap; }
@@ -254,7 +260,7 @@ select, input[type=date] {
   .tl-thumb { width: 130px; }
 
   /* give live video a bit more height when it's the only tile */
-  #rec-video { max-height: 38vh; }
+  .rec-video-box video { max-height: 38vh; }
 }
 
 /* ===== people / faces ===== */

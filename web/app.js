@@ -1317,7 +1317,8 @@ function seekTo(ch, sec) {
   pauseThumbs();
   $('#rec-player').classList.remove('hidden');
   spinner(true);
-  const v = $('#rec-video');
+  const v = pv();
+  resetVideo(standby());
   // Poster only when that thumbnail is already in the browser cache: fetching a
   // fresh one costs an NVR pull that competes with the clip itself.
   const poster = new URL(`/api/thumb?channel=${ch}&time=${encodeURIComponent(REC.date + ' ' + fmtClock(sec))}`, location.href).href;
@@ -1327,6 +1328,27 @@ function seekTo(ch, sec) {
   v.play().catch(() => {});
   $('#pb-play').textContent = '❚❚';
   positionPlayhead();
+}
+// Gapless playback: two <video>s. The visible one plays the current chunk while
+// the hidden one already loads the next; on 'ended' they swap at once. Swapping
+// src on one element left a 1-3 s black gap every 20 s, and on iPhone it could
+// stop playback altogether.
+const pv = () => REC.play.v || $('#rec-video');
+const standby = () => pv() === $('#rec-video') ? $('#rec-video2') : $('#rec-video');
+function showVideo(v) {
+  for (const x of [$('#rec-video'), $('#rec-video2')]) x.classList.toggle('rv-active', x === v);
+  REC.play.v = v;
+}
+function resetVideo(x) {
+  if (!x.getAttribute('src')) return;
+  x.pause(); x.removeAttribute('src'); x.load(); delete x.dataset.url; delete x.dataset.start;
+}
+function preloadNext() {
+  if (REC.play.ch == null) return;
+  const next = REC.play.chunkStart + CHUNK, sb = standby(), url = clipUrl(REC.play.ch, next);
+  if (!hasFootage(REC.play.ch, next + 0.5) || sb.dataset.url === url) return;
+  sb.dataset.url = url; sb.dataset.start = next;
+  sb.preload = 'auto'; sb.src = url; sb.load();
 }
 function nextFootage(ch, sec) {
   const segs = (REC.seg[ch] || []).filter(s => s.beginSec >= sec).sort((a, b) => a.beginSec - b.beginSec);
@@ -1343,7 +1365,7 @@ function exportRangeAt(ch, cur) {
 function openExport() {
   const box = $('#rec-export');
   if (!box.classList.contains('hidden')) { box.classList.add('hidden'); return; }
-  const cur = REC.play.chunkStart + ($('#rec-video').currentTime || 0);
+  const cur = REC.play.chunkStart + (pv().currentTime || 0);
   const [a, b] = exportRangeAt(REC.play.ch, cur);
   $('#ex-from').value = fmtClock(a); $('#ex-to').value = fmtClock(b);
   $('#ex-status').textContent = '';
@@ -1382,42 +1404,52 @@ function positionPlayhead(curSec) {
 }
 
 function bindPlayer() {
-  const v = $('#rec-video');
-  v.ontimeupdate = () => {
+  const vids = [$('#rec-video'), $('#rec-video2')];
+  showVideo(vids[0]);
+  // events from the hidden (preloading) video are ignored
+  const on = (type, fn) => vids.forEach(x => x.addEventListener(type, e => { if (e.target === pv()) fn(e.target); }));
+  on('timeupdate', v => {
     const cur = REC.play.chunkStart + v.currentTime;
     positionPlayhead(cur);
     $('#pb-time').textContent = `${chName(REC.play.ch)} · ${fmtClock(cur)}`;
-    // Chunks tile as [start, start+CHUNK) on the server. Don't derive the next
-    // one from v.duration: a streamed chunk's duration grows as it downloads, so
-    // that fired a fresh prefetch (= NVR pull) for a new start every second.
-    if (v.currentTime && (CHUNK - v.currentTime) < PREFETCH) {
-      const next = REC.play.chunkStart + CHUNK;
-      if (REC.play.prefetched !== next && hasFootage(REC.play.ch, next)) {
-        REC.play.prefetched = next;
-        // Drain the body: the server only finalises its on-disk clip cache once the
-        // response is fully read, so an unconsumed fetch leaves the next chunk cold.
-        fetch(clipUrl(REC.play.ch, next)).then(r => r.arrayBuffer()).catch(() => {});
+    // At 2x/4x a 20 s chunk lasts 10/5 s, less than an NVR pull takes, so also
+    // warm the chunk after next. Chunks tile as [start, start+CHUNK) on the server.
+    // Drain the body: the server only caches a chunk once the response is fully read.
+    if (v.playbackRate >= 2 && v.currentTime > 1) {
+      const next2 = REC.play.chunkStart + 2 * CHUNK;
+      if (REC.play.prefetched !== next2 && hasFootage(REC.play.ch, next2)) {
+        REC.play.prefetched = next2;
+        fetch(clipUrl(REC.play.ch, next2)).then(r => r.arrayBuffer()).catch(() => {});
       }
     }
     // keep playhead in view
     const sc = $('#tl-scroll'), x = xOf(cur);
     if (x < sc.scrollLeft || x > sc.scrollLeft + sc.clientWidth) sc.scrollLeft = x - sc.clientWidth / 2;
-  };
-  v.onended = () => {
+  });
+  on('ended', v => {
     const played = v.duration || 0;
-    const next = REC.play.chunkStart + CHUNK;
+    const next = REC.play.chunkStart + CHUNK, sb = standby();
     // Stop at the live edge / a gap instead of rapidly re-requesting: if this
     // chunk was tiny (ran out of footage) or the next moment has no recording,
     // halt rather than loop.
-    if (played >= 2 && hasFootage(REC.play.ch, next + 0.5)) seekTo(REC.play.ch, next);
-    else { $('#pb-play').textContent = '▶'; setStatus('End of footage'); }
-  };
-  v.onplay = () => $('#pb-play').textContent = '❚❚';
-  v.onpause = () => $('#pb-play').textContent = '▶';
-  v.onplaying = () => { spinner(false); resumeThumbs(); };
-  v.onerror = () => resumeThumbs();
-  v.onloadeddata = () => spinner(false);
-  v.onwaiting = () => spinner(true);
+    if (!(played >= 2 && hasFootage(REC.play.ch, next + 0.5))) { $('#pb-play').textContent = '▶'; setStatus('End of footage'); return; }
+    if (+sb.dataset.start !== next || sb.dataset.url !== clipUrl(REC.play.ch, next)) { seekTo(REC.play.ch, next); return; }
+    REC.play.chunkStart = next;
+    sb.playbackRate = Number($('#pb-rate').value);
+    showVideo(sb);
+    if (sb.readyState < 3) spinner(true);
+    sb.play().catch(() => {});
+    resetVideo(v);
+    positionPlayhead(next);
+  });
+  on('play', () => $('#pb-play').textContent = '❚❚');
+  on('pause', v => { if (!v.ended) $('#pb-play').textContent = '▶'; });
+  on('playing', () => { spinner(false); resumeThumbs(); preloadNext(); });
+  on('error', () => resumeThumbs());
+  on('loadeddata', () => spinner(false));
+  on('waiting', () => spinner(true));
+  const v = { get paused() { return pv().paused; }, play: () => pv().play(), pause: () => pv().pause(),
+    get currentTime() { return pv().currentTime; }, set playbackRate(r) { vids.forEach(x => x.playbackRate = r); } };
 
   $('#pb-play').onclick = () => { v.paused ? v.play() : v.pause(); };
   $('#pb-rate').onchange = () => v.playbackRate = Number($('#pb-rate').value);
@@ -1442,31 +1474,32 @@ function bindPlayer() {
   $('#pb-export').onclick = openExport;
   $('#ex-go').onclick = runExport;
   $('#ex-event').onclick = () => {
-    const [a, b, ev] = exportRangeAt(REC.play.ch, REC.play.chunkStart + ($('#rec-video').currentTime || 0));
+    const [a, b, ev] = exportRangeAt(REC.play.ch, REC.play.chunkStart + (pv().currentTime || 0));
     $('#ex-from').value = fmtClock(a); $('#ex-to').value = fmtClock(b);
     $('#ex-status').textContent = ev ? '' : 'No motion event at the playhead, using ±30 s';
   };
   $('#pb-full').onclick = () => {
     const b = $('.rec-video-box');
+    if ($('#rec-player').classList.contains('pfull')) { $('#rec-player').classList.remove('pfull'); return; }
     if (document.fullscreenElement || document.webkitFullscreenElement)
       return (document.exitFullscreen || document.webkitExitFullscreen).call(document);
     const req = b.requestFullscreen || b.webkitRequestFullscreen;
     if (req) req.call(b);
-    else if (v.webkitEnterFullscreen) v.webkitEnterFullscreen();   // iPhone: video only
+    else $('#rec-player').classList.toggle('pfull');   // iPhone: fill the page instead (video-only fullscreen would end at every chunk swap)
   };
   $('#pb-close').onclick = () => {
-    v.pause(); v.removeAttribute('src'); v.load();
-    $('#rec-player').classList.add('hidden'); $('#rec-export').classList.add('hidden'); REC.play.ch = null; positionPlayhead();
+    vids.forEach(resetVideo);
+    $('#rec-player').classList.add('hidden'); $('#rec-player').classList.remove('pfull'); $('#rec-export').classList.add('hidden'); REC.play.ch = null; positionPlayhead();
   };
 }
 function jump(delta) {
-  const v = $('#rec-video'), cur = REC.play.chunkStart + v.currentTime, target = cur + delta;
+  const v = pv(), cur = REC.play.chunkStart + v.currentTime, target = cur + delta;
   if (target >= REC.play.chunkStart && v.duration && target < REC.play.chunkStart + v.duration) v.currentTime += delta;
   else seekTo(REC.play.ch, target);
 }
 function jumpEvent(dir) {
   if (REC.play.ch == null) return;
-  const cur = REC.play.chunkStart + ($('#rec-video').currentTime || 0);
+  const cur = REC.play.chunkStart + (pv().currentTime || 0);
   const evs = REC.events.filter(e => e.channel === REC.play.ch);
   const next = dir > 0
     ? evs.find(e => e.beginSec > cur + 1)
