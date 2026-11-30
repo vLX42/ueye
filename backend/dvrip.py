@@ -456,6 +456,13 @@ class DVRIPClient:
             return cfg
         return cfg[channel] if channel < len(cfg) else None
 
+    def motion_area(self) -> dict[str, int]:
+        """The motion grid the cameras use (ABILITY 'MotionArea'), e.g. 16 x 12 on
+        the NBD80S16S-KL. Detect.MotionDetect Region has one hex mask per row."""
+        r = self._cmd(ABILITY_GET, {"Name": "MotionArea", "SessionID": self._sid_str()})
+        a = r.get("MotionArea") or {}
+        return {"cols": int(a.get("GridColumn") or 22), "rows": int(a.get("GridRow") or 18)}
+
     def set_motion_enabled(self, channel: int, enabled: bool) -> dict[str, Any]:
         cfg = self.get_config("Detect.MotionDetect")
         if not isinstance(cfg, list) or channel >= len(cfg):

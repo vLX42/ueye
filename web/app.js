@@ -250,27 +250,33 @@ function selectNav(btn, fn) {
 // Motion detection (enable + sensitivity + visual zone painter) and, when the
 // NVR supports it, face detection. This replaces the old separate "Motion
 // zones" tab and the redundant standalone motion on/off list.
-const ZCOLS = 32, ZROWS = 18, ZTOTAL = 32;
+// The grid size comes from the NVR (ABILITY MotionArea: 16 x 12 here); the old
+// fixed 32 x 18 grid never matched the cameras. Region = one hex mask per row.
+// Which bit is the leftmost column is not documented anywhere and not yet
+// confirmed on the device, so (for grids up to 16 wide) a column is written as
+// BOTH bit c and bit 31-c, and read as on if either is set. That is right for
+// either order; only a camera numbering columns from the right would mirror it.
+let ZCOLS = 16, ZROWS = 12;
+const ZTOTAL = 18;
 let zoneGrid = [], zonePainting = false, zonePaintVal = true;
 
+const zoneBits = c => ZCOLS <= 16 ? [c, 31 - c] : [c];
 function regionToGrid(region) {
   const g = [];
   for (let r = 0; r < ZROWS; r++) {
     const mask = (parseInt(region[r] || '0x0', 16) >>> 0);
-    const row = [];
-    for (let c = 0; c < ZCOLS; c++) row.push(((mask >>> (31 - c)) & 1) === 1);
-    g.push(row);
+    g.push(Array.from({ length: ZCOLS }, (_, c) => zoneBits(c).some(b => ((mask >>> b) & 1) === 1)));
   }
   return g;
 }
-function gridToRegion(g) {
+function gridToRegion(g, old = []) {
   const region = [];
-  for (let r = 0; r < ZTOTAL; r++) {
+  for (let r = 0; r < Math.max(ZTOTAL, old.length); r++) {
     if (r < ZROWS) {
       let mask = 0;
-      for (let c = 0; c < ZCOLS; c++) if (g[r][c]) mask = (mask | (1 << (31 - c))) >>> 0;
+      for (let c = 0; c < ZCOLS; c++) if (g[r][c]) for (const b of zoneBits(c)) mask = (mask | (1 << b)) >>> 0;
       region.push('0x' + mask.toString(16).toUpperCase().padStart(8, '0'));
-    } else region.push('0x00000000');
+    } else region.push(old[r] || '0x00000000');
   }
   return region;
 }
@@ -305,6 +311,7 @@ async function renderCameraPage(ch) {
       try { fd = (await api('/config/Detect.FaceDetection')).value; } catch (_) { fd = null; }
     }
     const m = md[ch] || {};
+    try { const a = await api('/motion-area'); ZCOLS = a.cols; ZROWS = a.rows; } catch (_) { /* keep 16 x 12 */ }
     zoneGrid = regionToGrid(m.Region || []);
 
     box.innerHTML = '';
@@ -333,7 +340,7 @@ async function renderCameraPage(ch) {
     lvSel.value = String(m.Level || 3);
     rowLv.appendChild(lvSel); detail.appendChild(rowLv);
 
-    detail.appendChild(el('p', 'hint', 'Drag across the image to paint the motion-detection area. Highlighted cells are watched.'));
+    detail.appendChild(el('p', 'hint', 'Drag across the image to paint the motion-detection area. Highlighted cells are watched; leave out trees, hedges and anything that moves in the wind.'));
     const tools = el('div', 'toolbar');
     const bAll = el('button', 'ghost', 'Select all'), bClr = el('button', 'ghost', 'Clear'), bInv = el('button', 'ghost', 'Invert');
     bAll.onclick = () => { zoneGrid.forEach(r => r.fill(true)); paintCells(); };
@@ -373,7 +380,7 @@ async function renderCameraPage(ch) {
       try {
         md[ch].Enable = enIn.checked;
         md[ch].Level = Number(lvSel.value);
-        md[ch].Region = gridToRegion(zoneGrid);
+        md[ch].Region = gridToRegion(zoneGrid, md[ch].Region || []);
         await api('/config/Detect.MotionDetect', {
           method: 'POST', headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ value: md }),

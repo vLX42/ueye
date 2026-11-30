@@ -1569,6 +1569,19 @@ class MotionToggle(BaseModel):
     enabled: bool
 
 
+_MOTION_AREA: dict[str, int] | None = None
+
+
+@app.get("/api/motion-area")
+def motion_area() -> dict[str, int]:
+    """Grid size of Detect.MotionDetect Region (fixed per device, so cached)."""
+    global _MOTION_AREA
+    if _MOTION_AREA is None:
+        with nvr() as c:
+            _MOTION_AREA = c.motion_area()
+    return _MOTION_AREA
+
+
 @app.get("/api/motion")
 def get_motion(channel: int | None = None) -> JSONResponse:
     with nvr() as c:
